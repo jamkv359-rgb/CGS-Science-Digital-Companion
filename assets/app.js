@@ -1,10 +1,17 @@
-/* Year 9 Science Digital Companion: navigation, collapsible sections and practice questions. */
+/* Science Digital Companion: navigation, collapsible sections, practice questions and saved progress.
+   Everything is saved in localStorage under keys starting "y9sci-":
+     y9sci-answers   answers and self-marks for every question      y9sci-tests     latest score on each test
+     y9sci-progress  chapters opened/finished, scroll position, last page per year
+     y9sci-open      which sections were open on each page          y9sci-theme     theme (theme.js)
+     y9sci-mode-<page>, y9sci-timer-<page>   exam mode and timer on each test */
 (function () {
   'use strict';
   var STORE = 'y9sci-answers';
   var store = {};
   try { store = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e) { store = {}; }
   function persist() { try { localStorage.setItem(STORE, JSON.stringify(store)); } catch (e) { /* no storage */ } }
+  function readJSON(key) { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; } }
+  function writeJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* no storage */ } }
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -24,16 +31,18 @@
 
   /* ------------------------------------------- collapsible sections ---- */
   var page = document.body.getAttribute('data-page');
-  var OPENKEY = 'y9sci-open-' + page;
+  var OPEN = 'y9sci-open';
   var secs = $$('details.sec');
-  var openSaved = null;
-  try { openSaved = JSON.parse(sessionStorage.getItem(OPENKEY) || 'null'); } catch (e) { openSaved = null; }
-  if (secs.length) {
+  var openAll = readJSON(OPEN), openSaved = openAll[page] || null;
+  if (secs.length && !document.body.classList.contains('home')) {
     if (openSaved) secs.forEach(function (d) { d.open = openSaved.indexOf(d.id) >= 0; });
     else secs[0].open = true;
   }
   function saveOpen() {
-    try { sessionStorage.setItem(OPENKEY, JSON.stringify(secs.filter(function (d) { return d.open; }).map(function (d) { return d.id; }))); } catch (e) { /* ignore */ }
+    if (document.body.classList.contains('home')) return;
+    var all = readJSON(OPEN);
+    all[page] = secs.filter(function (d) { return d.open; }).map(function (d) { return d.id; });
+    writeJSON(OPEN, all);
   }
   secs.forEach(function (d) { d.addEventListener('toggle', saveOpen); });
   function openTarget(hash) {
@@ -283,6 +292,7 @@
   }
 
   $$('.q').forEach(function (q) {
+    if (!q.id) return;  // the sample question in the theme preview
     restore(q);
     $('.btn-check', q).addEventListener('click', function () {
       if (q.getAttribute('data-type') === 'short' && q.getAttribute('data-shown')) {
@@ -353,13 +363,31 @@
         ' in this chapter &middot; <b>' + st.done + '</b> attempted &middot; <b>' + st.ok + '</b> correct';
     }
     $$('.topic-progress').forEach(function (el) {
-      var total = +el.getAttribute('data-total');
-      if (!total) { el.textContent = ''; return; }
-      var st = stats(el.getAttribute('data-topic') + '-');
-      var pct = Math.round(100 * st.ok / total);
-      el.innerHTML = total + ' practice questions &middot; ' + st.ok + ' correct' +
-        '<div class="bar" title="' + pct + '%"><i style="width:' + pct + '%"></i></div>';
+      var total = +el.getAttribute('data-total'), id = el.getAttribute('data-topic');
+      var nch = +el.getAttribute('data-chapters') || 0, fin = finished(id + '-');
+      var st = total ? stats(id + '-') : { ok: 0 };
+      var pct = nch ? Math.round(100 * fin / nch) : 0;
+      el.innerHTML = '<b>' + fin + '</b> of ' + nch + ' chapter' + (nch === 1 ? '' : 's') + ' finished' +
+        (total ? ' &middot; ' + st.ok + ' of ' + total + ' questions correct' : '') +
+        '<div class="bar" title="' + pct + '% of chapters finished"><i style="width:' + pct + '%"></i></div>';
     });
+    $$('.year-progress').forEach(function (el) {
+      var nch = +el.getAttribute('data-chapters') || 0, fin = 0, ok = 0;
+      el.getAttribute('data-topics').split(' ').forEach(function (id) { fin += finished(id + '-'); ok += stats(id + '-').ok; });
+      var pct = nch ? Math.round(100 * fin / nch) : 0;
+      el.innerHTML = fin || ok ? '<span>' + fin + ' of ' + nch + ' chapters finished &middot; ' + ok + ' questions correct</span>' +
+        '<div class="bar" title="' + pct + '%"><i style="width:' + pct + '%"></i></div>' : '<span>Not started yet</span>';
+    });
+  }
+  /* ------------------------------------------------ module progress ---- */
+  var PROG = 'y9sci-progress';
+  var prog = readJSON(PROG);
+  prog.pages = prog.pages || {};
+  prog.lastBy = prog.lastBy || {};
+  function saveProg() { writeJSON(PROG, prog); }
+  function finished(prefix) {
+    if (!prog) return 0;  // called while answers are restored, before this block has run
+    return Object.keys(prog.pages).filter(function (k) { return k.indexOf(prefix) === 0 && /^[a-z0-9]+-\d+$/.test(k) && prog.pages[k].done; }).length;
   }
   /* ------------------------------------------------ tests and exams ---- */
   var testBar = $('.test-bar');
@@ -432,10 +460,18 @@
     stopTimer();
     testBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+  var TIMER = 'y9sci-timer-' + page;
+  function saveTimer() { writeJSON(TIMER, { e: elapsed, r: timerId ? startAt : 0 }); }
+  function startTimer(at) {
+    startAt = at || Date.now(); timerId = setInterval(tick, 1000);
+    $('.tb-timer-btn').textContent = 'Pause timer';
+    saveTimer(); tick();
+  }
   function stopTimer() {
     if (timerId) { elapsed += Date.now() - startAt; clearInterval(timerId); timerId = null; }
     var b = $('.tb-timer-btn');
     if (b) b.textContent = elapsed ? 'Resume timer' : 'Start timer';
+    if (testBar) saveTimer();
   }
   function tick() {
     var clock = $('.tb-clock'), mins = +testBar.getAttribute('data-minutes') || 0;
@@ -447,7 +483,7 @@
       clock.classList.toggle('over', left < 0);
     } else clock.textContent = Math.floor(sec / 60) + ':' + two(sec % 60);
   }
-  function resetTimer() { stopTimer(); elapsed = 0; tick(); $('.tb-timer-btn').textContent = 'Start timer'; }
+  function resetTimer() { stopTimer(); elapsed = 0; tick(); $('.tb-timer-btn').textContent = 'Start timer'; saveTimer(); }
 
   if (testBar) {
     try { mode = localStorage.getItem('y9sci-mode-' + page) || 'practice'; } catch (e) { mode = 'practice'; }
@@ -461,10 +497,13 @@
       });
     });
     $('.tb-timer-btn').addEventListener('click', function () {
-      if (timerId) { stopTimer(); return; }
-      startAt = Date.now(); timerId = setInterval(tick, 1000); this.textContent = 'Pause timer';
+      if (timerId) stopTimer(); else startTimer();
     });
     $('.tb-timer-reset').addEventListener('click', resetTimer);
+    // carry on a timer from an earlier visit (a running timer keeps counting while the page is closed)
+    var savedTimer = readJSON(TIMER);
+    elapsed = +savedTimer.e || 0;
+    if (savedTimer.r) startTimer(+savedTimer.r); else stopTimer();
     tick();
   }
 
@@ -477,8 +516,7 @@
   });
 
   // home page: latest score on each test link
-  var tscores = {};
-  try { tscores = JSON.parse(localStorage.getItem(TESTS) || '{}') || {}; } catch (e) { tscores = {}; }
+  var tscores = readJSON(TESTS);
   $$('.tl-score').forEach(function (el) {
     var r = tscores[el.getAttribute('data-test')];
     if (!r || !r.done) return;
@@ -486,5 +524,156 @@
     el.title = r.done + ' questions attempted';
   });
 
-  updateProgress();
+  /* ------------------------------------------ chapter visits and finishing ---- */
+  var isStudyPage = document.body.classList.contains('chapter-page') && page;
+  var rec = null;
+  if (isStudyPage) {
+    var now = Date.now();
+    rec = prog.pages[page] || (prog.pages[page] = { first: now, visits: 0 });
+    var prevScroll = rec.scroll || 0, returning = rec.visits > 0;
+    rec.visits++; rec.last = now;
+    var mark = $('.brand-mark'), yr = mark ? mark.textContent.trim() : 'S';
+    var h1 = $('.chapter-head h1'), topicEl = $('.ch-topic');
+    var info = { id: page, url: location.pathname.split('/').pop() || 'index.html', at: now,
+      title: h1 ? h1.textContent.trim() : document.title, topic: topicEl ? topicEl.textContent.trim() : '' };
+    prog.lastBy[yr] = info; prog.lastBy.all = info;
+    saveProg();
+
+    var status = $('.ch-status'), doneBtn = null;
+    function showDone() {
+      if (!doneBtn) return;
+      doneBtn.classList.toggle('sel', !!rec.done);
+      doneBtn.innerHTML = rec.done ? '&#10003; Chapter finished' : 'Mark chapter as finished';
+      doneBtn.setAttribute('aria-pressed', String(!!rec.done));
+    }
+    function setDone(v, auto) {
+      if (auto && rec.unmarked) return;  // the student un-ticked it, so don't tick it again automatically
+      rec.done = v; if (v) rec.doneAt = Date.now(); else rec.unmarked = true;
+      saveProg(); showDone(); tickLinks();
+    }
+    if (status) {
+      status.hidden = false;
+      status.innerHTML = '<button type="button" class="btn-done"></button><span class="ch-status-note">Chapters are ticked off when you reach the end.</span>';
+      doneBtn = $('.btn-done', status);
+      doneBtn.addEventListener('click', function () { setDone(!rec.done); });
+      showDone();
+      // reaching the Previous/Next links at the bottom counts as finishing the chapter
+      var end = $('.prevnext');
+      if (end && 'IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (es) {
+          if (es[0].isIntersecting && window.scrollY > 150 && !rec.done) { setDone(true, true); io.disconnect(); }
+        });
+        io.observe(end);
+      }
+    }
+
+    // remember how far down the page the student is, and offer to jump back next time
+    var scrollTimer;
+    window.addEventListener('scroll', function () {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(function () { rec.scroll = Math.round(window.scrollY); saveProg(); }, 400);
+    }, { passive: true });
+    if (returning && prevScroll > 500 && !location.hash) {
+      var toast = document.createElement('div');
+      toast.className = 'resume-toast';
+      toast.setAttribute('role', 'status');
+      toast.innerHTML = '<span>Welcome back!</span><button type="button" class="rt-go">Jump to where you were</button><button type="button" class="rt-x" aria-label="Dismiss">&times;</button>';
+      document.body.appendChild(toast);
+      var hide = function () { toast.remove(); };
+      $('.rt-go', toast).addEventListener('click', function () { window.scrollTo({ top: prevScroll, behavior: 'smooth' }); hide(); });
+      $('.rt-x', toast).addEventListener('click', hide);
+      setTimeout(hide, 15000);
+    }
+  }
+
+  // ticks next to finished chapters (menu and home pages), dots next to ones you've opened
+  function tickLinks() {
+    $$('a[data-p]').forEach(function (a) {
+      var p = a.getAttribute('data-p'), r = prog.pages[p], t = null;
+      if (p.indexOf('test-') === 0) {
+        t = tscores[p.slice(5)];
+        a.classList.toggle('is-done', !!(t && t.done && t.marked >= t.total));
+        a.classList.toggle('is-seen', !!(r || (t && t.done)));
+        return;
+      }
+      a.classList.toggle('is-done', !!(r && r.done));
+      a.classList.toggle('is-seen', !!r);
+    });
+    updateProgress();
+  }
+
+  // "continue where you left off" on the home pages
+  $$('.resume').forEach(function (el) {
+    var key = el.getAttribute('data-year') || 'all', r = prog.lastBy[key];
+    if (!r) return;
+    var ago = Math.round((Date.now() - r.at) / 60000), when;
+    if (ago < 2) when = 'just now';
+    else if (ago < 60) when = ago + ' minutes ago';
+    else if (ago < 60 * 24) when = Math.round(ago / 60) + ' hour' + (Math.round(ago / 60) === 1 ? '' : 's') + ' ago';
+    else when = Math.round(ago / 1440) + ' day' + (Math.round(ago / 1440) === 1 ? '' : 's') + ' ago';
+    var a = document.createElement('a');
+    a.href = r.url;
+    a.innerHTML = '<small>Continue where you left off &middot; ' + when + '</small><b></b><span></span>';
+    a.querySelector('b').textContent = r.title;
+    a.querySelector('span').textContent = r.topic;
+    el.appendChild(a);
+    el.hidden = false;
+  });
+
+  /* ------------------------------------------ export, import and reset ---- */
+  var panel = $('.data-panel');
+  function ownKeys() {
+    var ks = [];
+    for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('y9sci-') === 0) ks.push(k); }
+    return ks;
+  }
+  if (panel) {
+    var msg = $('.dp-msg', panel);
+    var summary = function () {
+      var nfin = Object.keys(prog.pages).filter(function (k) { return prog.pages[k].done; }).length;
+      var nq = Object.keys(store).filter(function (k) { return store[k].s && store[k].s !== 'draft'; }).length;
+      var nt = Object.keys(tscores).filter(function (k) { return tscores[k].done; }).length;
+      $('.dp-summary', panel).innerHTML = '<b>' + nfin + '</b> chapter' + (nfin === 1 ? '' : 's') + ' finished &middot; <b>' + nq +
+        '</b> question' + (nq === 1 ? '' : 's') + ' answered &middot; <b>' + nt + '</b> test' + (nt === 1 ? '' : 's') + ' attempted';
+    };
+    summary();
+    $('.dp-export', panel).addEventListener('click', function () {
+      var data = {};
+      try { ownKeys().forEach(function (k) { data[k] = localStorage.getItem(k); }); } catch (e) { msg.textContent = 'Your browser is blocking saved data, so there is nothing to export.'; return; }
+      var file = { app: 'cgs-science-companion', version: 1, exported: new Date().toISOString(), data: data };
+      var blob = new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'science-progress-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      msg.textContent = 'Saved a copy of your progress to your downloads.';
+    });
+    var fileIn = $('.dp-import input', panel);
+    fileIn.addEventListener('change', function () {
+      var f = fileIn.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var file;
+        try { file = JSON.parse(rd.result); } catch (e) { file = null; }
+        if (!file || file.app !== 'cgs-science-companion' || !file.data) { msg.textContent = 'That file is not a progress file from this site.'; return; }
+        if (!confirm('Replace the progress saved in this browser with the progress in this file?')) return;
+        try {
+          ownKeys().forEach(function (k) { localStorage.removeItem(k); });
+          Object.keys(file.data).forEach(function (k) { if (k.indexOf('y9sci-') === 0) localStorage.setItem(k, String(file.data[k])); });
+        } catch (e) { msg.textContent = 'Your browser would not let the site save the imported progress.'; return; }
+        location.reload();
+      };
+      rd.readAsText(f);
+      fileIn.value = '';
+    });
+    $('.dp-reset', panel).addEventListener('click', function () {
+      if (!confirm('Delete all your saved answers, finished chapters, test scores and timers on this device? Your theme is kept. This cannot be undone, so export your progress first if you might want it back.')) return;
+      try { ownKeys().forEach(function (k) { if (k !== 'y9sci-theme') localStorage.removeItem(k); }); } catch (e) { /* ignore */ }
+      location.reload();
+    });
+  }
+
+  tickLinks();
 })();
